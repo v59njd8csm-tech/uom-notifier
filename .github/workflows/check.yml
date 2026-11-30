@@ -6,7 +6,7 @@ on:
   workflow_dispatch:            # κουμπί "Run workflow" για χειροκίνητη εκτέλεση
 
 permissions:
-  contents: write               # για να σώζει το seen.json πίσω στο repo
+  contents: write               # για να σώζει τα seen αρχεία πίσω στο repo
 
 jobs:
   check:
@@ -20,16 +20,26 @@ jobs:
 
       - run: pip install -r requirements.txt
 
-      - name: Run notifier
+      - name: Run notifier (νέα τμήματος)
         env:
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: python notifier.py
 
-      - name: Save seen.json
+      - name: Run eclass notifier (ανακοινώσεις μαθημάτων)
+        if: always()            # τρέχει ακόμα κι αν απέτυχε το προηγούμενο
+        env:
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          ECLASS_FEEDS: ${{ secrets.ECLASS_FEEDS }}
+        run: python eclass_notifier.py
+
+      - name: Save seen files
+        if: always()
         run: |
           git config user.name "uom-notifier-bot"
           git config user.email "actions@users.noreply.github.com"
           git add seen.json
+          if [ -f seen_eclass.json ]; then git add seen_eclass.json; fi
           git diff --cached --quiet || git commit -m "Update seen announcements"
           git push
