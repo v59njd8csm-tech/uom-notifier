@@ -8,6 +8,7 @@ import json
 import os
 import re
 import sys
+import time
 from html import escape
 from pathlib import Path
 
@@ -35,15 +36,32 @@ def fetch_page(session: requests.Session, url: str) -> str:
     'System loading...' που βάζει ένα cookie (UomSiteJSID), καλεί το
     /myfirewall-ajax.php και μετά ξαναφορτώνει. Κάνουμε το ίδιο με Python.
     """
-    html = session.get(url, headers=HEADERS, timeout=30).text
+    html = get_with_retries(session, url)
 
     match = re.search(r"UomSiteJSID=([0-9a-f]+)", html)
     if match and "post-news-body" not in html:
         session.cookies.set("UomSiteJSID", match.group(1), domain="www.uom.gr", path="/")
-        session.get(f"{BASE}/myfirewall-ajax.php", headers=HEADERS, timeout=30)
-        html = session.get(url, headers=HEADERS, timeout=30).text
+        get_with_retries(session, f"{BASE}/myfirewall-ajax.php")
+        html = get_with_retries(session, url)
 
     return html
+
+
+def get_with_retries(session: requests.Session, url: str, tries: int = 3) -> str:
+    """
+    Το uom.gr καμιά φορά αργεί πολύ ή δεν απαντάει. Αντί να τα παρατήσουμε
+    με την πρώτη, ξαναδοκιμάζουμε έως 3 φορές, περιμένοντας λίγο ανάμεσα.
+    """
+    for attempt in range(1, tries + 1):
+        try:
+            r = session.get(url, headers=HEADERS, timeout=60)
+            r.raise_for_status()
+            return r.text
+        except requests.RequestException as e:
+            print(f"Προσπάθεια {attempt}/{tries} απέτυχε: {e}")
+            if attempt == tries:
+                raise
+            time.sleep(20 * attempt)
 
 
 # ---------- 2. Διάβασμα ανακοινώσεων ----------
@@ -135,7 +153,15 @@ def format_message(item: dict) -> str:
 
 def main() -> int:
     session = requests.Session()
-    html = fetch_page(session, NEWS_URL)
+    try:
+        html = fetch_page(session, NEWS_URL)
+    except requests.RequestException as e:
+        # Η σελίδα του πανεπιστημίου είναι προσωρινά εκτός. Δεν είναι δικό μας
+        # λάθος και δεν χάνουμε τίποτα: η επόμενη εκτέλεση θα τα πιάσει.
+        # Βγαίνουμε 'επιτυχώς' για να μη σου έρχεται email από το GitHub.
+        print("Το uom.gr δεν απαντάει αυτή τη στιγμή, θα ξαναδοκιμάσω στον επόμενο έλεγχο.", e)
+        return 0
+
     news = parse_news(html)
 
     if not news:
